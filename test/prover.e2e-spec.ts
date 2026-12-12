@@ -302,6 +302,20 @@ describe('ProverService — policy enforcement (real Groth16 proofs)', () => {
     expect(r.outcome).toBe(true);
   });
 
+  // ── Proof log (demo monitor) ─────────────────────────────────────────────────
+  it('logs each proof run newest first, with public signals only (no reasons)', async () => {
+    const rejected = await service.prove(baseReq({ allergies: ['Penicillin'], drugIds: [PENICILLIN] }));
+    expect(rejected.reasons.length).toBeGreaterThan(0);
+
+    const [last] = service.recentProofs(1);
+    expect(last.outcome).toBe(false);
+    expect(last.stmtHash).toBe(rejected.stmtHash);
+    expect(last.roots?.patientRecordRoot).toBe(rejected.publicSignals[PUB.patientRecordRoot]);
+    expect(last.error).toBeNull();
+    expect(JSON.stringify(last)).not.toMatch(/Penicillin|reasons/i);
+    expect(service.recentProofs(2)[1].seq).toBe(last.seq - 1);
+  }, 120_000);
+
   // ── P1 CredValid ────────────────────────────────────────────────────────────
   it('P1: credential not in registry tree → FAIL', async () => {
     const r = await service.prove(

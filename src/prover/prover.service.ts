@@ -109,10 +109,36 @@ interface HighLevelRequest {
   policies: { medicationCode: string; clinicalCondition: string; comparisonOperator: string; threshold: number; deltaMax?: number }[];
 }
 
+// One proof run, as the demo monitor shows it: only what a verifier sees anyway (the public
+// signals: outcome, stmtHash, times, the committed roots) and how long the proof took. The
+// rejection reasons are left out on purpose: they are derived from the witness (e.g. which
+// allergy) and must not leave the prescribing side.
+export interface ProofLogEntry {
+  seq: number;
+  at: string;
+  durationMs: number;
+  outcome: boolean | null;          // null: no proof (the run failed)
+  stmtHash: string | null;
+  issuanceTime: string | null;
+  validFor: string | null;
+  roots: {
+    validCredentialRoot: string;
+    patientRecordRoot: string;
+    contraindicationRoot: string;
+    labRecordRoot: string;
+  } | null;
+  error: string | null;
+}
+
+export const PROOF_LOG_SIZE = 100;
+
 @Injectable()
 export class ProverService implements OnModuleInit {
   private poseidon: Awaited<ReturnType<typeof buildPoseidon>>;
   private verificationKey: object | null = null;
+  // The most recent proof runs, newest first; kept in memory only (a restart empties it).
+  private readonly proofLog: ProofLogEntry[] = [];
+  private proofSeq = 0;
 
   private readonly circuitsDir = path.join(process.cwd(), 'circuits');
   private readonly wasmPath = path.join(this.circuitsDir, 'prescription_validation_poseidon_merkle.wasm');
@@ -459,7 +485,47 @@ export class ProverService implements OnModuleInit {
     }
   }
 
+  // The most recent proof runs, newest first.
+  recentProofs(limit = 50): ProofLogEntry[] {
+    return this.proofLog.slice(0, Math.max(1, Math.min(limit, PROOF_LOG_SIZE)));
+  }
+
+  private logProof(started: number, publicSignals: string[] | null, error: unknown) {
+    const at = (i: number) => (publicSignals ? publicSignals[i] : null);
+    this.proofLog.unshift({
+      seq: ++this.proofSeq,
+      at: new Date(started).toISOString(),
+      durationMs: Date.now() - started,
+      outcome: publicSignals ? parseInt(publicSignals[PUB.outcome]) === 1 : null,
+      stmtHash: at(PUB.stmtHash),
+      issuanceTime: at(PUB.issuanceTime),
+      validFor: at(PUB.validFor),
+      roots: publicSignals
+        ? {
+            validCredentialRoot: publicSignals[PUB.validCredentialRoot],
+            patientRecordRoot: publicSignals[PUB.patientRecordRoot],
+            contraindicationRoot: publicSignals[PUB.contraindicationRoot],
+            labRecordRoot: publicSignals[PUB.labRecordRoot],
+          }
+        : null,
+      error: error === null ? null : String((error as Error)?.message ?? error).slice(0, 300),
+    });
+    if (this.proofLog.length > PROOF_LOG_SIZE) this.proofLog.pop();
+  }
+
   async prove(dto: ProveRequestDto | HighLevelRequest | Record<string, unknown>) {
+    const started = Date.now();
+    try {
+      const result = await this.proveOnce(dto);
+      this.logProof(started, result.publicSignals, null);
+      return result;
+    } catch (e) {
+      this.logProof(started, null, e);
+      throw e;
+    }
+  }
+
+  private async proveOnce(dto: ProveRequestDto | HighLevelRequest | Record<string, unknown>) {
     this.assertArtifacts();
 
     let nonce: string;
