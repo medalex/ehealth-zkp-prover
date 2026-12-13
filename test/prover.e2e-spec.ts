@@ -10,7 +10,7 @@ import { ProverService, PUB } from '../src/prover/prover.service';
 // (P1–P4) and the prover's witness routing are both exercised.
 
 const MERKLE_DEPTH = 3;
-const PATIENT = '00000000-0000-0000-0000-000000000001';
+const PATIENT = 'did:mfssia:patient:00000000-0000-0000-0000-000000000001';
 
 // Drug ids must match policyDrugIds = [105, 103, 107] in the prover.
 const METFORMIN = 105;
